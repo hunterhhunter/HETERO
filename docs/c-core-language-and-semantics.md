@@ -31,7 +31,7 @@ auto B = A + 2;
 
 ### C.1.3. Scalar
 
-Scalar는 Rank-0 Tensor로 표현한다.
+Scalar는 Rank-0 Tensor로 표현한다. [수치 리터럴](d-static-semantics-and-type-system.md#d33-literal-typing)은 사용 위치에서 정한 Dtype의 스칼라로 평가한다. 기대 타입이 없으면 정수 리터럴은 `i32`, 실수 리터럴은 `f32`를 사용한다. 이미 타입이 정해진 스칼라 변수는 다른 Tensor와 같은 타입 검사 규칙을 따른다.
 
 ```cpp
 tensor<f32, []> scalar = 1.0;
@@ -45,11 +45,11 @@ Scalar와 다차원 Tensor에 일관된 계산 모델을 적용한다.
 
 ### C.1.4. Composite Value
 
-Tensor 외에 Tuple을 복합 자료형으로 지원한다.
+복합 자료형으로 Tuple과 [Struct](d-static-semantics-and-type-system.md#d16-immutable-struct)를 지원한다.
 
 Tuple은 서로 다른 Dtype, Rank, Shape의 Tensor를 묶을 수 있다.
 
-Tuple 역시 Immutable Value로 취급한다.
+Struct는 이름이 있는 필드에 Tensor, Tuple 또는 다른 Struct 값을 담는다. Tuple과 Struct는 모두 Immutable Value로 취급한다.
 
 ## C.2. Type Structure
 
@@ -148,11 +148,11 @@ Generic Type Checker는 컴파일 시점에 동작한다.
 
 비교 연산은 Boolean Tensor를 생성한다.
 
-서로 다른 Dtype 사이의 암묵적 변환 및 정수·부동소수점 연산의 세부 의미는 추후 결정한다.
+[D.3.2](d-static-semantics-and-type-system.md#d32-mixed-dtypes)에 따라 서로 다른 Dtype 사이의 암묵적 변환과 자동 승격을 허용하지 않는다. 정수·부동소수점 연산의 반올림과 오버플로 규칙은 추후 결정한다.
 
 ### C.3.2. Implicit Broadcasting
 
-원소별 연산에서 Implicit Broadcasting을 지원한다.
+원소별 연산에서 Implicit Broadcasting을 지원한다. Broadcasting은 Shape에만 적용하며 피연산자의 Dtype은 유지한다.
 
 ```cpp
 tensor<f32, [M, 1]> A = ...;
@@ -308,33 +308,29 @@ Generic Type Checker는 다음 정보를 검사한다.
 
 병렬 Reduction의 결합법칙, 항등원 및 부동소수점 계산 순서에 대한 의미론은 추후 정의한다.
 
-### C.3.6. Shape Operations
+### C.3.6. Tensor Properties & Shape Operations
 
-다음 세 가지를 Core Primitive로 제공한다.
+Tensor의 정보는 점(`.`)으로 읽기 전용 속성에 접근해 조회한다.
 
-| 연산 | 의미 |
-|---|---|
-| `shape(A)` | 각 차원의 크기 반환 |
-| `rank(A)` | 차원의 개수 반환 |
-| `reshape(A, shape)` | 논리적인 Shape 변경 |
+| 속성 | 의미 | 결과 |
+|---|---|---|
+| `A.shape` | 각 차원의 크기 | `tensor<i64, [R]>` (`R`은 A의 Rank) |
+| `A.rank` | 차원의 개수 | `tensor<i64, []>` |
+| `A.dtype` | 원소의 자료형 | 정적으로 결정되는 Dtype |
 
 ```cpp
-tensor<f32, [2, 3, 4]> A = ...;
+tensor<f32, [2, 3, 4]> A = ...;  // A.dtype은 f32
 
-auto s = shape(A);            // [2, 3, 4]
-auto r = rank(A);             // 3
-auto B = reshape(A, [6, 4]);
-auto C = reshape(A, [24]);
+auto s = A.shape;  // [2, 3, 4]
+auto r = A.rank;   // 3
 ```
 
-`shape`는 정수형 Rank-1 Tensor를 반환하며, `rank`는 정수형 Rank-0 Tensor를 반환한다.
-
-`reshape`는 변환 전후의 원소 수가 동일해야 한다.
+Shape를 변경할 때는 `reshape(A, shape)`를 호출한다. 변환 전후의 원소 수가 동일해야 한다.
 
 ```cpp
-reshape(A, [6, 4]);   // Valid
-reshape(A, [24]);     // Valid
-reshape(A, [5, 5]);   // Shape Error
+auto B = reshape(A, [6, 4]);  // B.shape는 [6, 4]
+auto C = reshape(A, [24]);    // C.shape는 [24]
+reshape(A, [5, 5]);           // Shape Error
 ```
 
 Symbolic Shape Expression도 사용할 수 있다.
@@ -357,7 +353,9 @@ auto C = reshape(A, [B, M * N]);
 | Access | Indexing, Slicing |
 | Construction | `generate` |
 | Reduction | `reduce` |
-| Shape | `shape`, `rank`, `reshape` |
+| Tensor Properties | `.shape`, `.rank`, `.dtype` |
+| Shape | `reshape` |
+| Type Conversion | [`cast<T>(A)`, `bitcast<T>(A)`](d-static-semantics-and-type-system.md#d3-type-conversion--promotion) |
 
 ## C.4. Expressions & Variables
 
@@ -387,9 +385,9 @@ auto Name = Expression;
 
 ### C.4.2. Flexible Rebinding
 
-모든 변수는 새로운 Tensor 값으로 재바인딩할 수 있다.
+Tensor 변수는 새로운 Tensor 값으로 재바인딩할 수 있다. 재바인딩 시 Dtype, Rank, Shape의 변경을 허용한다.
 
-재바인딩 시 Dtype, Rank, Shape의 변경을 허용한다.
+Struct 변수도 새로운 Struct 값으로 재바인딩할 수 있다. 기존 Struct의 필드에 직접 대입하는 것은 허용하지 않는다.
 
 ```cpp
 tensor<f32, [2, 3]> A = ...;
@@ -527,7 +525,7 @@ tensor<T, [M, N]> compute<
 
 함수의 인자 전달은 Pass-by-Value Semantics를 사용한다.
 
-물리적인 구현에서는 읽기 전용 Tensor Handle을 전달한다.
+Tensor 인자는 물리적인 구현에서 읽기 전용 Tensor Handle로 전달한다.
 
 ```cpp
 tensor<f32, [N]> compute<dim N>(
@@ -543,8 +541,8 @@ tensor<f32, [N]> compute<dim N>(
 | 항목 | 정책 |
 |---|---|
 | 논리적 전달 | Pass-by-Value |
-| 물리적 전달 | Read-only Tensor Handle |
-| 반환값 | Tensor Handle |
+| Tensor의 물리적 전달 | Read-only Tensor Handle |
+| Tensor 반환값 | Tensor Handle |
 | Tensor 데이터 복사 | 필요한 경우에만 수행 |
 | 사용자 포인터 문법 | 일반 계산 함수에서 제공하지 않음 |
 | Buffer Lifetime | 컴파일러 및 런타임에서 관리 |
@@ -851,6 +849,8 @@ return B + C;
 ```
 
 논리적으로 각 표현식을 평가하고 해당 결과를 변수에 바인딩한다.
+
+수치 리터럴의 Dtype은 정적 타입 검사에서 결정한다. 평가 시에는 해당 Dtype의 Rank-0 Tensor 값을 직접 사용한다. 타입을 추론하기 위해 오른쪽 피연산자의 타입을 참조하더라도 C.7.2의 평가 순서는 유지한다.
 
 물리적인 실행은 Schedule 및 데이터 의존성에 따라 결정한다.
 
